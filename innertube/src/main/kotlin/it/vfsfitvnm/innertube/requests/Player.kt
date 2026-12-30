@@ -50,18 +50,32 @@ suspend fun Innertube.player(body: PlayerBody) = runCatchingNonCancellable {
             return@runCatchingNonCancellable response
         }
 
-        val audioStreams = client.get("https://watchapi.whatever.social/streams/${body.videoId}") {
-            contentType(ContentType.Application.Json)
-        }.body<PipedResponse>().audioStreams
+        val pipedResponse = runCatching {
+            client.get("https://watchapi.whatever.social/streams/${body.videoId}") {
+                contentType(ContentType.Application.Json)
+            }.body<PipedResponse>()
+        }.getOrNull()
 
-        safePlayerResponse.copy(
-            streamingData = safePlayerResponse.streamingData?.copy(
-                adaptiveFormats = safePlayerResponse.streamingData.adaptiveFormats?.map { adaptiveFormat ->
-                    adaptiveFormat.copy(
-                        url = audioStreams.find { it.bitrate == adaptiveFormat.bitrate }?.url
-                    )
-                }
+        if (pipedResponse == null) {
+            safePlayerResponse
+        } else {
+            safePlayerResponse.copy(
+                streamingData = safePlayerResponse.streamingData?.copy(
+                    adaptiveFormats = safePlayerResponse.streamingData.adaptiveFormats?.map { adaptiveFormat ->
+                        val targetBitrate =
+                            adaptiveFormat.averageBitrate ?: adaptiveFormat.bitrate
+                        val pipedStream = if (targetBitrate == null) {
+                            pipedResponse.audioStreams.firstOrNull()
+                        } else {
+                            pipedResponse.audioStreams.minByOrNull { stream ->
+                                kotlin.math.abs(stream.bitrate - targetBitrate)
+                            }
+                        }
+
+                        adaptiveFormat.copy(url = pipedStream?.url ?: adaptiveFormat.url)
+                    }
+                )
             )
-        )
+        }
     }
 }
